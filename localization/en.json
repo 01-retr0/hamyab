@@ -109,7 +109,7 @@
   "cancel": "Cancel",
   "update_done": "Update installed. The app will restart.",
   "update_busy": "Finish the current operation first.",
-  "update_error_network": "Could not connect to the internet or the server.",
+  "update_error_network": "Could not connect to the internet or the server. If your browser reaches GitHub through its own proxy or VPN, enable the same proxy in the system settings too.",
   "update_error_unavailable": "No published release was found. The repository must be public and have at least one release.",
   "update_error_limit": "Too many requests. Try again in a little while.",
   "update_error_download": "The download did not finish. Try again.",

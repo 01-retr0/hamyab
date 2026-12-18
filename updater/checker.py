@@ -5,10 +5,12 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from urllib.parse import unquote
 
 from config import REPO, VERSION
 from updater import UpdateError
 
+WEB = "https://github.com"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ASSET = "HamYab.exe"
 _PREFIX = f"https://github.com/{REPO}/".lower()
@@ -24,9 +26,9 @@ class Release:
     checksum_url: str | None
 
 
-def open_url(url: str, timeout: float, accept: str = "*/*"):
+def open_url(url: str, timeout: float, accept: str = "*/*", method: str = "GET"):
     request = urllib.request.Request(
-        url, headers={"User-Agent": f"HamYab/{VERSION}", "Accept": accept})
+        url, method=method, headers={"User-Agent": f"HamYab/{VERSION}", "Accept": accept})
     return urllib.request.urlopen(request, timeout=timeout)
 
 
@@ -68,7 +70,16 @@ def parse_release(data: dict) -> Release:
     )
 
 
-def fetch_latest(timeout: float = 10) -> Release:
+def _fail(key: str, exc: Exception) -> UpdateError:
+    """The technical cause rides along after the key so the user can report it."""
+    return UpdateError(f"{key}: {type(exc).__name__}: {exc}")
+
+
+def _key(error: UpdateError) -> str:
+    return str(error).partition(": ")[0]
+
+
+def _from_api(timeout: float) -> Release:
     try:
         with open_url(API, timeout, "application/vnd.github+json") as response:
             return parse_release(json.load(response))
@@ -76,7 +87,45 @@ def fetch_latest(timeout: float = 10) -> Release:
         if exc.code == 404:
             raise UpdateError("update_error_unavailable") from exc
         if exc.code in (403, 429):
-            raise UpdateError("update_error_limit") from exc
-        raise UpdateError("update_error_network") from exc
+            raise _fail("update_error_limit", exc) from exc
+        raise _fail("update_error_network", exc) from exc
     except (OSError, ValueError, KeyError) as exc:
-        raise UpdateError("update_error_network") from exc
+        raise _fail("update_error_network", exc) from exc
+
+
+def _from_web(timeout: float) -> Release:
+    """No API: /releases/latest on the normal site redirects to the newest tag."""
+    root = f"{WEB}/{REPO}/"
+    try:
+        with open_url(root + "releases/latest", timeout, method="HEAD") as response:
+            final = response.geturl()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise UpdateError("update_error_unavailable") from exc
+        raise _fail("update_error_network", exc) from exc
+    except OSError as exc:
+        raise _fail("update_error_network", exc) from exc
+    if not final.lower().startswith(root.lower()):  # e.g. a filtering page
+        raise _fail("update_error_network", ValueError(f"unexpected redirect to {final}"))
+    match = re.search(r"/releases/tag/([^/?#]+)$", final)
+    if not match:
+        raise UpdateError("update_error_unavailable")  # no release yet
+    base = f"{root}releases/download/{match.group(1)}"
+    return Release(version=unquote(match.group(1)).lstrip("vV"), notes="", page=final,
+                   asset_url=f"{base}/{ASSET}", sha256=None,
+                   checksum_url=f"{base}/{ASSET}.sha256")
+
+
+def fetch_latest(timeout: float = 15) -> Release:
+    try:
+        return _from_api(timeout)
+    except UpdateError as api_error:
+        if _key(api_error) == "update_error_unavailable":
+            raise  # the website would only say the same
+        try:
+            return _from_web(timeout)
+        except UpdateError as web_error:
+            if _key(web_error) == "update_error_unavailable":
+                raise
+            cause = str(api_error).partition(": ")[2]
+            raise UpdateError(f"{web_error} | api: {cause}") from web_error

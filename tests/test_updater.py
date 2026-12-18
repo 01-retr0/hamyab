@@ -97,3 +97,58 @@ def test_download_progress_cancel_and_truncation(tmp_path):
     finally:
         server.shutdown()
     assert installer.sha256_of(tmp_path / "a") == __import__("hashlib").sha256(payload).hexdigest()
+
+
+class _Site:
+    """A fake github.com: /releases/latest redirects to `target`."""
+
+    def __init__(self, target):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                if self.path == "/01-retr0/hamyab/releases/latest" and target:
+                    self.send_response(302)
+                    self.send_header("Location", target)
+                elif self.path.startswith("/01-retr0/hamyab/releases"):
+                    self.send_response(200)
+                else:
+                    self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.server.shutdown()
+
+
+def test_web_fallback_when_api_is_unreachable(monkeypatch):
+    site = _Site("/01-retr0/hamyab/releases/tag/v1.2.3")
+    monkeypatch.setattr(checker, "WEB", site.url)
+    monkeypatch.setattr(checker, "API", "http://127.0.0.1:1/blocked")
+    try:
+        release = checker.fetch_latest(timeout=5)
+    finally:
+        site.close()
+    assert release.version == "1.2.3"
+    assert release.asset_url.endswith("/releases/download/v1.2.3/HamYab.exe")
+    assert release.checksum_url.endswith("/HamYab.exe.sha256") and release.sha256 is None
+
+
+def test_no_release_and_both_down(monkeypatch):
+    site = _Site("/01-retr0/hamyab/releases")  # GitHub's answer when there is no release
+    monkeypatch.setattr(checker, "WEB", site.url)
+    monkeypatch.setattr(checker, "API", "http://127.0.0.1:1/blocked")
+    try:
+        with pytest.raises(UpdateError, match="update_error_unavailable"):
+            checker.fetch_latest(timeout=5)
+    finally:
+        site.close()
+    monkeypatch.setattr(checker, "WEB", "http://127.0.0.1:1")
+    with pytest.raises(UpdateError) as info:
+        checker.fetch_latest(timeout=5)
+    text = str(info.value)
+    assert text.startswith("update_error_network: ") and "| api:" in text  # cause is visible
