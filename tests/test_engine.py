@@ -101,3 +101,25 @@ def test_name_hints_and_diacritics():
 def test_codes_get_no_typo_hint():
     result = compare(cells("KP1234567"), cells("KP1234568"))
     assert suggest(result, pair_rows(result)) == []
+
+
+def test_translations_are_complete():
+    import json
+    import pathlib
+    import re
+    folder = pathlib.Path(__file__).resolve().parent.parent / "localization"
+    fa, en = (json.loads((folder / f"{c}.json").read_text(encoding="utf-8")) for c in ("fa", "en"))
+    assert set(fa) == set(en)
+    for key in fa:
+        assert fa[key].strip() and en[key].strip(), key
+        assert re.findall(r"\{\w+\}", fa[key]) == re.findall(r"\{\w+\}", en[key]), key
+
+
+def test_language_switch():
+    from localization import manager
+    try:
+        manager.set_language("en")
+        assert manager.tr("run") == "Compare" and manager.fa(12) == "12" and manager.comma() == ", "
+    finally:
+        manager.set_language("fa")
+    assert manager.fa(12) == "۱۲" and manager.is_rtl()

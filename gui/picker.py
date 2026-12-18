@@ -83,6 +83,11 @@ class ColumnPicker(QFrame):
             self.header_row = header
         self.paint()
 
+    def retranslate(self):
+        self.badge.setText(tr(f"side_{self.side}"))
+        self.hint.setText(tr("pick_hint"))
+        self.paint()
+
     def pick(self, column):
         self.column = column
         self.paint()

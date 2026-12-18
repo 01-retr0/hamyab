@@ -25,6 +25,7 @@ QMainWindow, #page { background: $bg; }
 #appName { font-size: 16px; font-weight: 700; }
 #heading { font-size: 15px; font-weight: 600; }
 #muted { color: $muted; }
+#footer:hover { color: $accent; }
 #footer { color: $muted; font-size: 11px; padding: 6px; border-top: 1px solid $line; background: $panel; }
 QPushButton { background: transparent; border: 1px solid $line; border-radius: 4px; padding: 6px 16px; }
 QPushButton:hover { background: $hover; }

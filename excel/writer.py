@@ -9,7 +9,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from core.matching import pair_rows, suggest
-from localization.manager import tr
+from localization.manager import comma, is_rtl, tr
 
 FILLS = {"common": "E2F0E6", "only_a": "F8E1DF", "only_b": "F8EBD3"}
 ORDER = {"only_a": 0, "only_b": 1, "common": 2}
@@ -33,7 +33,7 @@ def _put(ws, row, column, value, fill=None):
 def _table(book, title, headers, widths, rows):
     """rows is a list of (values, fill)."""
     ws = book.create_sheet(title)
-    ws.sheet_view.rightToLeft = True
+    ws.sheet_view.rightToLeft = is_rtl()
     ws.sheet_view.showGridLines = False
     for column, (header, width) in enumerate(zip(headers, widths), start=1):
         cell = _put(ws, 1, column, header)
@@ -50,7 +50,7 @@ def _table(book, title, headers, widths, rows):
 
 
 def _rows(numbers):
-    return "، ".join(map(str, numbers))
+    return comma().join(map(str, numbers))
 
 
 def _note(pair):
@@ -58,7 +58,7 @@ def _note(pair):
     for side, rows in (("A", pair.rows_a), ("B", pair.rows_b)):
         if len(rows) > 1:
             notes.append(f"{len(rows)} {tr('times_in')} {side}")
-    return "، ".join(notes)
+    return comma().join(notes)
 
 
 def write_result(result, output, source, info: dict) -> Path:

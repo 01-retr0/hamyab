@@ -9,19 +9,20 @@ from PySide6.QtWidgets import (
 from core.matching import pair_rows, suggest
 from core.normalizer import clean_text
 from gui import theme
-from localization.manager import en, fa, tr
+from localization.manager import comma, en, fa, tr
 
 FILTERS = ("all", "common", "only_a", "only_b", "duplicate", "near")
+COLUMNS = 5
 
 
 def _rows(numbers):
-    return fa("، ".join(map(str, numbers)))
+    return fa(comma().join(map(str, numbers)))
 
 
 class TableModel(QAbstractTableModel):
-    def __init__(self, headers):
+    def __init__(self):
         super().__init__()
-        self.headers, self.rows, self.meta = headers, [], []
+        self.headers, self.rows, self.meta = [""] * COLUMNS, [], []
 
     def reset(self, rows, meta):
         """meta holds (status, tags) for each row."""
@@ -29,11 +30,15 @@ class TableModel(QAbstractTableModel):
         self.rows, self.meta = rows, meta
         self.endResetModel()
 
+    def set_headers(self, headers):
+        self.headers = headers
+        self.headerDataChanged.emit(Qt.Horizontal, 0, COLUMNS - 1)
+
     def rowCount(self, parent=None):
         return len(self.rows)
 
     def columnCount(self, parent=None):
-        return len(self.headers)
+        return COLUMNS
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if role == Qt.DisplayRole and orientation == Qt.Horizontal:
@@ -105,15 +110,17 @@ class ResultsPage(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("page")
+        self.result = self.titles = None
+        self.pairs, self.near = [], []
         self.heading = QLabel()
         self.heading.setObjectName("heading")
-        back = QPushButton(tr("back"))
-        export = QPushButton(tr("save"))
-        export.setObjectName("primary")
+        self.back_button = QPushButton()
+        self.export_button = QPushButton()
+        self.export_button.setObjectName("primary")
         top = QHBoxLayout()
         top.addWidget(self.heading, 1)
-        top.addWidget(back)
-        top.addWidget(export)
+        top.addWidget(self.back_button)
+        top.addWidget(self.export_button)
 
         strip = QHBoxLayout()
         strip.setSpacing(0)
@@ -128,18 +135,14 @@ class ResultsPage(QWidget):
             self.buttons[name] = button
             strip.addWidget(button)
         strip.addStretch()
-        copy = QPushButton(tr("copy"))
-        copy.clicked.connect(lambda: self.copy_rows())
-        strip.addWidget(copy)
+        self.copy_button = QPushButton()
+        self.copy_button.clicked.connect(lambda: self.copy_rows())
+        strip.addWidget(self.copy_button)
         self.search = QLineEdit()
-        self.search.setPlaceholderText(tr("search"))
         self.search.setFixedWidth(240)
         strip.addWidget(self.search)
 
-        self.model = TableModel(
-            [tr("value_a"), tr("row_a"), tr("state"), tr("value_b"), tr("row_b")])
-        self.near_model = TableModel(
-            [tr("value_a"), tr("row_a"), tr("difference"), tr("value_b"), tr("row_b")])
+        self.model, self.near_model = TableModel(), TableModel()
         view, self.proxy = _view(self.model)
         near_view, self.near_proxy = _view(self.near_model)
         self.stack = QStackedWidget()
@@ -161,12 +164,27 @@ class ResultsPage(QWidget):
         bottom.addWidget(self.note)
         layout.addLayout(bottom)
 
-        back.clicked.connect(self.back)
-        export.clicked.connect(self.export)
+        self.back_button.clicked.connect(self.back)
+        self.export_button.clicked.connect(self.export)
         self.search.textChanged.connect(self.filter_text)
         shortcut = QShortcut(QKeySequence.Copy, self.stack)
         shortcut.setContext(Qt.WidgetWithChildrenShortcut)
         shortcut.activated.connect(lambda: self.copy_rows(True))
+        self.retranslate()
+
+    def retranslate(self):
+        self.back_button.setText(tr("back"))
+        self.export_button.setText(tr("save"))
+        self.copy_button.setText(tr("copy"))
+        self.search.setPlaceholderText(tr("search"))
+        self.model.set_headers(
+            [tr("value_a"), tr("row_a"), tr("state"), tr("value_b"), tr("row_b")])
+        self.near_model.set_headers(
+            [tr("value_a"), tr("row_a"), tr("difference"), tr("value_b"), tr("row_b")])
+        for name, button in self.buttons.items():
+            button.setText(tr("tab_near" if name == "near" else name))
+        if self.result is not None:
+            self.render()
 
     def filter_text(self, text):
         self.proxy.apply(text=text)
@@ -203,7 +221,7 @@ class ResultsPage(QWidget):
         for r in rows:
             values = [proxy.index(r, c).data() for c in range(proxy.columnCount())]
             values = ["" if v == "—" else v.strip("\u200f") for v in values]
-            for c in (1, 4):  # row numbers are shown with Persian digits
+            for c in (1, 4):  # row numbers are shown with localized digits
                 values[c] = en(values[c])
             lines.append("\t".join(values))
         QGuiApplication.clipboard().setText("\n".join(lines))
@@ -211,13 +229,20 @@ class ResultsPage(QWidget):
         QTimer.singleShot(1800, self.update_count)
 
     def show_result(self, result, titles):
-        self.heading.setText(f"{titles[0]}  ↔  {titles[1]}")
-        pairs = pair_rows(result)
-        near = suggest(result, pairs)
+        self.result, self.titles = result, titles
+        self.pairs = pair_rows(result)
+        self.near = suggest(result, self.pairs)
+        self.search.clear()
+        self.render()
+        self.show_filter("all")
+
+    def render(self):
+        """Fill both tables in the current language. Filter and sorting stay as they are."""
+        self.heading.setText(f"{self.titles[0]}  ↔  {self.titles[1]}")
         counts = dict.fromkeys(FILTERS, 0)
-        counts["near"] = len(near)
+        counts["near"] = len(self.near)
         rows, meta = [], []
-        for p in pairs:
+        for p in self.pairs:
             tags = {"all", p.status} | ({"duplicate"} if p.duplicate else set())
             for tag in tags:
                 counts[tag] += 1
@@ -227,12 +252,11 @@ class ResultsPage(QWidget):
         self.model.reset(rows, meta)
         self.near_model.reset(
             [[s.a.value_a, _rows(s.a.rows_a), tr(f"reason_{s.reason}"),
-              s.b.value_b, _rows(s.b.rows_b)] for s in near],
-            [("duplicate", {"all"})] * len(near))
+              s.b.value_b, _rows(s.b.rows_b)] for s in self.near],
+            [("duplicate", {"all"})] * len(self.near))
         for name, button in self.buttons.items():
             label = tr("tab_near" if name == "near" else name)
             button.setText(f"{label}  {fa(counts[name])}")
-        invalid = result.a.total("invalid") + result.b.total("invalid")
+        invalid = self.result.a.total("invalid") + self.result.b.total("invalid")
         self.note.setText(f"{fa(invalid)} {tr('invalid_warning')}" if invalid else "")
-        self.search.clear()
-        self.show_filter("all")
+        self.update_count()

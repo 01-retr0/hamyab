@@ -2,7 +2,7 @@
 a = Analysis(
     ["main.py"],
     pathex=["."],
-    datas=[("assets", "assets"), ("localization/fa.json", "localization")],
+    datas=[("assets", "assets"), ("localization/*.json", "localization")],
     excludes=["tkinter", "unittest", "pytest"],
 )
 pyz = PYZ(a.pure)
