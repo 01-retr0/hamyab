@@ -14,23 +14,23 @@ import sys
 from dataclasses import dataclass, field
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-ENGINE = "Comparison engine and Excel / موتور مقایسه و Excel"
-BUILD = "Build and release / ساخت و انتشار"
+ENGINE = "Comparison engine and Excel"
+BUILD = "Build and release"
 AREAS = [
-    ("gui/", "Interface / رابط کاربری"), ("core/", ENGINE), ("excel/", ENGINE),
-    ("updater/", "Updater / به‌روزرسانی"),
-    ("localization/", "Texts and translations / متن‌ها و ترجمه"),
-    ("assets/", "Icons and fonts / آیکون و فونت"), ("tests/", "Tests / تست‌ها"),
+    ("gui/", "Interface"), ("core/", ENGINE), ("excel/", ENGINE),
+    ("updater/", "Updater"),
+    ("localization/", "Texts and translations"),
+    ("assets/", "Icons and fonts"), ("tests/", "Tests"),
     (".github/", BUILD), ("tools/", BUILD), ("HamYab.spec", BUILD),
 ]
-OTHER_AREA = "Other / سایر"
+OTHER_AREA = "Other"
 SECTIONS = [
-    ("breaking", "Breaking changes / تغییرات ناسازگار"),
-    ("feat", "New features / قابلیت‌های جدید"),
-    ("fix", "Fixes / رفع اشکال"),
-    ("improve", "Improvements / بهبودها"),
-    ("other", "Other changes / سایر تغییرات"),
-    ("maintenance", "Maintenance / نگهداری"),
+    ("breaking", "Breaking changes"),
+    ("feat", "New features"),
+    ("fix", "Fixes"),
+    ("improve", "Improvements"),
+    ("other", "Other changes"),
+    ("maintenance", "Maintenance"),
 ]
 KIND = {"feat": "feat", "feature": "feat", "fix": "fix", "bugfix": "fix", "perf": "improve",
         "refactor": "improve", "style": "improve", "docs": "maintenance", "test": "maintenance",
@@ -92,7 +92,7 @@ def build_notes(commits, numstat, last_tag, version, repo):
     for c in commits:
         text = c["text"].replace(SKIP, "").strip()
         sections["breaking" if c["breaking"] else c["kind"]].setdefault(text, []).append(c["hash"][:7])
-    lines = ["## What's changed / تغییرات", ""]
+    lines = ["## What's changed", ""]
     for key, title in SECTIONS:
         if sections[key]:
             lines += [f"### {title}"]
@@ -107,7 +107,7 @@ def build_notes(commits, numstat, last_tag, version, repo):
         areas[area_of(path)] = (files + 1, plus + (int(added) if added.isdigit() else 0),
                                 minus + (int(deleted) if deleted.isdigit() else 0))
     if areas:
-        lines.append("### Where / کجا")
+        lines.append("### Where")
         for name, (files, plus, minus) in sorted(areas.items()):
             lines.append(f"- {name}: {files} {'file' if files == 1 else 'files'} (+{plus} −{minus})")
         lines.append("")
