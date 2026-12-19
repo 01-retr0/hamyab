@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QProgressBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from config import CREDIT, PROFILE_URL
+from config import CREDIT, PROFILE_URL, VERSION
 from core.comparator import compare
 from core.normalizer import Options
 from excel.reader import ReadError, list_sheets, read_column
@@ -20,6 +20,7 @@ from gui.update import UpdateController
 from gui.workers import Worker
 from localization.manager import is_rtl, set_language, tr
 from updater import installer
+
 
 class ClickableLabel(QLabel):
     clicked = Signal()
@@ -58,6 +59,9 @@ class MainWindow(QMainWindow):
         self.name_label.setObjectName("appName")
         self.file_label = QLabel()
         self.file_label.setObjectName("muted")
+        display_version = "dev" if not getattr(sys, "frozen", False) else VERSION
+        self.version_label = QLabel(f"v{display_version}")
+        self.version_label.setObjectName("muted")
         self.open_button = QPushButton()
         self.reload_button = QPushButton()
         self.reload_button.setEnabled(False)
@@ -67,6 +71,8 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout(bar)
         header.setContentsMargins(20, 10, 20, 10)
         header.addWidget(self.name_label)
+        header.addSpacing(8)
+        header.addWidget(self.version_label)
         header.addSpacing(16)
         header.addWidget(self.file_label, 1)
         for button in (self.open_button, self.reload_button, self.update_button,

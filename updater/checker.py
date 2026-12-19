@@ -1,6 +1,9 @@
 """Finds the latest GitHub release. Works for public repositories only (no token in the app)."""
 import json
+import os
 import re
+import socket
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -10,10 +13,20 @@ from urllib.parse import unquote
 from config import REPO, VERSION
 from updater import UpdateError
 
+try:
+    import certifi
+    SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    SSL_CONTEXT = ssl.create_default_context()
+
 WEB = "https://github.com"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ASSET = "HamYab.exe"
 _PREFIX = f"https://github.com/{REPO}/".lower()
+
+_STAGE_RANK = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "c": 3, "rc": 3, "pre": 3, "preview": 3}
+_STAGE_RE = re.compile(r"[-_.]?(preview|alpha|beta|dev|pre|rc|a|b|c)(?![a-z])[-_.]?(\d*)", re.I)
+_FINAL = max(_STAGE_RANK.values()) + 1
 
 
 @dataclass
@@ -26,17 +39,30 @@ class Release:
     checksum_url: str | None
 
 
-def open_url(url: str, timeout: float, accept: str = "*/*", method: str = "GET"):
+def open_url(url: str, timeout: float, accept: str = "*/*", method: str = "GET", proxy: str | None = None):
+    proxy = proxy or os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
+    handlers = [urllib.request.HTTPSHandler(context=SSL_CONTEXT)]
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    opener = urllib.request.build_opener(*handlers)
     request = urllib.request.Request(
         url, method=method, headers={"User-Agent": f"HamYab/{VERSION}", "Accept": accept})
-    return urllib.request.urlopen(request, timeout=timeout)
+    return opener.open(request, timeout=timeout)
 
 
-def parse_version(text: str) -> tuple[int, ...]:
-    numbers = re.findall(r"\d+", text)
-    if not numbers:
+def parse_version(text: str) -> tuple:
+    s = str(text).strip().lstrip("vV")
+    m = re.match(r"(\d+(?:\.\d+)*)(.*)$", s, re.S)
+    if not m:
         raise ValueError(text)
-    return tuple(int(n) for n in numbers)
+    nums = [int(n) for n in m.group(1).split(".")]
+    while nums and nums[-1] == 0:
+        nums.pop()
+    rest = m.group(2).split("+", 1)[0]
+    st = _STAGE_RE.match(rest)
+    if not st:
+        return (tuple(nums), _FINAL, 0)
+    return (tuple(nums), _STAGE_RANK[st.group(1).lower()], int(st.group(2) or 0))
 
 
 def is_newer(remote: str, local: str = VERSION) -> bool:
@@ -71,7 +97,6 @@ def parse_release(data: dict) -> Release:
 
 
 def _fail(key: str, exc: Exception) -> UpdateError:
-    """The technical cause rides along after the key so the user can report it."""
     return UpdateError(f"{key}: {type(exc).__name__}: {exc}")
 
 
@@ -79,9 +104,23 @@ def _key(error: UpdateError) -> str:
     return str(error).partition(": ")[0]
 
 
-def _from_api(timeout: float) -> Release:
+def _classify_net_error(exc: Exception) -> str:
+    if isinstance(exc, ssl.SSLError):
+        return "update_error_ssl"
+    if isinstance(exc, socket.gaierror):
+        return "update_error_dns"
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, ssl.SSLError):
+            return "update_error_ssl"
+        if isinstance(reason, socket.gaierror):
+            return "update_error_dns"
+    return "update_error_network"
+
+
+def _from_api(timeout: float, proxy: str | None = None) -> Release:
     try:
-        with open_url(API, timeout, "application/vnd.github+json") as response:
+        with open_url(API, timeout, "application/vnd.github+json", proxy=proxy) as response:
             return parse_release(json.load(response))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -89,41 +128,40 @@ def _from_api(timeout: float) -> Release:
         if exc.code in (403, 429):
             raise _fail("update_error_limit", exc) from exc
         raise _fail("update_error_network", exc) from exc
-    except (OSError, ValueError, KeyError) as exc:
-        raise _fail("update_error_network", exc) from exc
+    except (OSError, ValueError, KeyError, urllib.error.URLError) as exc:
+        raise _fail(_classify_net_error(exc), exc) from exc
 
 
-def _from_web(timeout: float) -> Release:
-    """No API: /releases/latest on the normal site redirects to the newest tag."""
+def _from_web(timeout: float, proxy: str | None = None) -> Release:
     root = f"{WEB}/{REPO}/"
     try:
-        with open_url(root + "releases/latest", timeout, method="HEAD") as response:
+        with open_url(root + "releases/latest", timeout, method="HEAD", proxy=proxy) as response:
             final = response.geturl()
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise UpdateError("update_error_unavailable") from exc
         raise _fail("update_error_network", exc) from exc
-    except OSError as exc:
-        raise _fail("update_error_network", exc) from exc
-    if not final.lower().startswith(root.lower()):  # e.g. a filtering page
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        raise _fail(_classify_net_error(exc), exc) from exc
+    if not final.lower().startswith(root.lower()):
         raise _fail("update_error_network", ValueError(f"unexpected redirect to {final}"))
     match = re.search(r"/releases/tag/([^/?#]+)$", final)
     if not match:
-        raise UpdateError("update_error_unavailable")  # no release yet
+        raise UpdateError("update_error_unavailable")
     base = f"{root}releases/download/{match.group(1)}"
     return Release(version=unquote(match.group(1)).lstrip("vV"), notes="", page=final,
                    asset_url=f"{base}/{ASSET}", sha256=None,
                    checksum_url=f"{base}/{ASSET}.sha256")
 
 
-def fetch_latest(timeout: float = 15) -> Release:
+def fetch_latest(timeout: float = 15, proxy: str | None = None) -> Release:
     try:
-        return _from_api(timeout)
+        return _from_api(timeout, proxy=proxy)
     except UpdateError as api_error:
-        if _key(api_error) == "update_error_unavailable":
-            raise  # the website would only say the same
+        if _key(api_error) in ("update_error_unavailable", "update_error_ssl", "update_error_dns"):
+            raise
         try:
-            return _from_web(timeout)
+            return _from_web(timeout, proxy=proxy)
         except UpdateError as web_error:
             if _key(web_error) == "update_error_unavailable":
                 raise

@@ -1,3 +1,4 @@
+from openpyxl.cell.rich_text import CellRichText
 from openpyxl import Workbook, load_workbook
 
 from core.comparator import Cell, compare
@@ -37,6 +38,14 @@ def test_numbers_and_text():
     assert normalize("001234", on) != normalize(1234, on)
 
 
+def _name(key):
+    return tr(key).replace("\u200f", "")
+
+
+def _sheet(book, key):
+    return next(book[n] for n in book.sheetnames if n.startswith(_name(key)))
+
+
 def test_file_round_trip(tmp_path):
     source = tmp_path / "in.xlsx"
     book = Workbook()
@@ -62,14 +71,16 @@ def test_file_round_trip(tmp_path):
     out = write_result(result, tmp_path / "out", source, {})
     assert out.suffix == ".xlsx"
     assert source.read_bytes() == before
-    assert load_workbook(out).sheetnames == [
-        tr("sheet_summary"), tr("sheet_result"), tr("sheet_invalid")]
+    names = load_workbook(out).sheetnames
+    assert [n.split(" (")[0] for n in names] == [
+        _name("sheet_summary"), _name("all"), _name("common"), _name("only_a"),
+        _name("only_b"), _name("duplicate"), _name("tab_near"), _name("sheet_invalid")]
 
 
 def test_input_text_never_becomes_formula(tmp_path):
     result = compare(cells('=HYPERLINK("x")'), cells("a"))
     out = write_result(result, tmp_path / "o.xlsx", tmp_path / "in.xlsx", {})
-    assert load_workbook(out)[tr("sheet_result")]["B2"].data_type == "s"
+    assert _sheet(load_workbook(out), "all")["C2"].data_type == "s"
 
 
 def test_pairs_and_hints():
@@ -123,3 +134,33 @@ def test_language_switch():
     finally:
         manager.set_language("fa")
     assert manager.fa(12) == "۱۲" and manager.is_rtl()
+
+
+def test_excel_tabs_mirror_the_ui(tmp_path):
+    result = compare(cells("same", "كتاب", "AB-100", "only a", "dup", "dup", "kittena"),
+                     cells("same", "کتاب", "ab100", "only b", "dup", "kittenb"))
+    out = write_result(result, tmp_path / "o.xlsx", tmp_path / "in.xlsx", {"a": "A", "b": "B"})
+    book = load_workbook(out, rich_text=True)
+    sheet = lambda k: _sheet(book, k)
+    values = lambda ws, c: [ws.cell(r, c).value for r in range(2, ws.max_row + 1)]
+    assert sorted(map(str, values(sheet("common"), 1))) == ["dup", "same", "كتاب"]
+    assert sorted(values(sheet("only_a"), 1)) == ["AB-100", "kittena", "only a"]
+    assert sorted(values(sheet("only_b"), 1)) == ["ab100", "kittenb", "only b"]
+    assert values(sheet("duplicate"), 1) == ["dup"]
+    near = sheet("tab_near")
+    assert near.max_row == 4
+    # Differing characters are red in the near sheet, and the text says what differs.
+    cells_a = {str(near.cell(r, 1).value): near.cell(r, 1).value for r in range(2, 5)}
+    assert isinstance(cells_a["kittena"], CellRichText)
+    assert any(getattr(p, "text", "") == "a" for p in cells_a["kittena"])
+    details = [near.cell(r, 6).value for r in range(2, 5)]
+    assert any("-" in (d or "") for d in details)
+    # Raw-different but matched values carry a note in the common sheet.
+    notes = [str(sheet("common").cell(r, 5).value) for r in range(2, 5)]
+    assert any(tr("note_normalized") in n for n in notes)
+
+
+def test_excel_empty_tabs_have_a_message(tmp_path):
+    result = compare(cells("a"), cells("a"))
+    out = write_result(result, tmp_path / "o.xlsx", tmp_path / "in.xlsx", {})
+    assert _sheet(load_workbook(out), "only_a")["A2"].value == tr("nothing_here")

@@ -62,6 +62,27 @@ def _reasons(text):
     yield "zeros", loose.lstrip("0")
 
 
+def split_words(text):
+    """The distinct words of a value, lowercase, in order of appearance."""
+    seen = []
+    for word in _SEPARATORS.split(text.casefold()):
+        if word and word not in seen:
+            seen.append(word)
+    return seen
+
+
+def char_diff(a, b):
+    """Character-level difference: two lists of (text, changed) parts, one per side."""
+    parts_a, parts_b = [], []
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        changed = tag != "equal"
+        if i2 > i1:
+            parts_a.append((a[i1:i2], changed))
+        if j2 > j1:
+            parts_b.append((b[j1:j2], changed))
+    return parts_a, parts_b
+
+
 @dataclass
 class Suggestion:
     a: Pair

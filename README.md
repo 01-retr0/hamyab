@@ -1,8 +1,7 @@
-# Excel Comparator
-
-Python 3.10+
-
-    pip install -r requirements.txt
-    python main.py
-    python -m pytest
-
+**Excel Comparator**  
+Python 3.10+  
+pip install -r requirements.txt  
+   
+ python main.py  
+   
+ python -m pytest  
