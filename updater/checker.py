@@ -135,7 +135,7 @@ def _from_api(timeout: float, proxy: str | None = None) -> Release:
 def _from_web(timeout: float, proxy: str | None = None) -> Release:
     root = f"{WEB}/{REPO}/"
     try:
-        with open_url(root + "releases/latest", timeout, method="HEAD", proxy=proxy) as response:
+        with open_url(root + "releases/latest", timeout, method="GET", proxy=proxy) as response:
             final = response.geturl()
     except urllib.error.HTTPError as exc:
         if exc.code == 404:

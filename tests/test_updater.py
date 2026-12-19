@@ -104,7 +104,7 @@ class _Site:
 
     def __init__(self, target):
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_HEAD(self):
+            def _respond(self):
                 if self.path == "/01-retr0/hamyab/releases/latest" and target:
                     self.send_response(302)
                     self.send_header("Location", target)
@@ -113,6 +113,9 @@ class _Site:
                 else:
                     self.send_response(404)
                 self.end_headers()
+
+            do_HEAD = _respond
+            do_GET = _respond
 
             def log_message(self, *args):
                 pass
