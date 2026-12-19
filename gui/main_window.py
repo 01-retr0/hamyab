@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
@@ -139,6 +139,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(footer)
         self.setCentralWidget(root)
 
+        # Accept drops anywhere inside the window, including over child widgets.
+        for widget in (self.drop, self.pages):
+            widget.setAcceptDrops(True)
+            widget.installEventFilter(self)
+
         self.updates = UpdateController(self)
         self.open_button.clicked.connect(self.choose_file)
         self.drop.clicked.connect(self.choose_file)
@@ -215,16 +220,31 @@ class MainWindow(QMainWindow):
         if self.pages.currentIndex() == RESULTS and not self.worker:
             self.pages.setCurrentIndex(SETUP)
 
-    # files
+    # drag and drop
+
+    def eventFilter(self, obj, event):
+        if obj in (self.drop, self.pages):
+            if event.type() == QEvent.DragEnter:
+                self.dragEnterEvent(event)
+                return True
+            if event.type() == QEvent.Drop:
+                self.dropEvent(event)
+                return True
+        return super().eventFilter(obj, event)
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        path = event.mimeData().urls()[0].toLocalFile()
-        if path:
-            self.load_file(path)
+        urls = event.mimeData().urls()
+        if urls:
+            path = urls[0].toLocalFile()
+            if path:
+                self.load_file(path)
+                event.acceptProposedAction()
+
+    # files
 
     def choose_file(self):
         if self.worker:
